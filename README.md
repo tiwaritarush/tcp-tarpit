@@ -6,6 +6,17 @@ It uses `iptables` and `NFQUEUE` to catch incoming TCP connections, classifies
 sources that touch several trap ports in a short window, and slows those
 connections by sending banner bytes very slowly.
 
+## What changed
+
+- One timer loop now owns delayed work. A deadline lives on the connection itself, so removing an expired connection also cancels its pending work.
+- SQLite records finish on release, expiry or shutdown. The next startup marks unfinished records from an interrupted run.
+- The detector keeps only the latest timestamp per source and port. At capacity it evicts the least recently active source.
+- The stop helper verifies the instance file before signalling. Cleanup removes only the rules added by the current process.
+
+[Offline benchmark and raw measurements](benchmarks/RESULTS.md) Â· [Original demonstration](demo/tcp-tarpit-demo.mp4)
+
+In 100 simulated batches of 512 states, the revised handler left no stale entries after expiry. On a separate 50,000-event replay the detector took 23.2% less time with identical classification decisions. These are offline measurements of resource management and classification.
+
 ## Why I Built It
 
 I wanted a small project for experimenting with packet handling, fake service
@@ -67,7 +78,12 @@ A short clip showing the tarpit project in operation is included here:
 
 The clip is a quick project demonstration rather than a benchmark or a security validation report. Run the software only in a Linux lab environment that you control.
 
-Local tests that do not need root:
+Run the complete offline suite in a Python virtual environment on Linux or Windows. Only the Linux instance-lock test requires a POSIX platform.
+
+    python -m pip install -r requirements-test.txt
+    python -m pytest -q
+
+The following original scripts also run individually:
 
 ```bash
 python3 tests/test_normal_user.py
@@ -99,11 +115,14 @@ The default trap ports and timing values are in `config.py`.
 
 ## Known Limitations
 
-- Linux only, needs a real kernel (WSL2 has no NFQUEUE support).
+- Live operation requires Linux with NFQUEUE support. Offline tests do not verify kernel support.
 - IPv4 TCP only, so on dual-stack hosts scans over IPv6 walk straight past it.
 - Only full-connect scans get stuck. SYN-only scanners just get one SYN-ACK each and move on.
 - Do not run real services on the trap ports.
 - This is a lab project, not a replacement for a firewall or IDS. Run it on an isolated box you control.
+- The shared timer serializes scheduled sends. A slow send or SQLite commit can delay other work.
+- Connection history persists on disk and has no automatic retention policy.
+- A forced exit can leave firewall rules behind. Recovery of SQLite rows does not repair the host firewall.
 
 ## License
 

@@ -8,6 +8,8 @@ from scapy.all import IP, TCP, send
 
 from banners import get_banner
 from config import (
+    DRIBBLE_INTERVAL,
+    TIMER_TICK,
     MAX_DRIBBLES,
     MAX_STATES,
     MAX_TRACKED_IPS,
@@ -21,10 +23,11 @@ from config import (
 
 
 class PacketHandler:
-    def __init__(self, database, detector, dribbler):
+    def __init__(self, database, detector, clock=time.monotonic):
         self.database = database
         self.detector = detector
-        self.dribbler = dribbler
+        self.clock = clock
+        self.closed = False
         self.states = {}
         self.lock = threading.Lock()
         self.synack_hits = {}
@@ -55,10 +58,75 @@ class PacketHandler:
         )
         send(reply, verbose=False)
 
+    def active_count(self):
+        with self.lock:
+            return sum(s["dribble_started"] for s in self.states.values())
+
+    def _finish(self, keys, status):
+        """Called under the state lock. Removing a state also cancels its timer."""
+        if keys:
+            self.database.finish_many([self.states[k]["id"] for k in keys], status)
+            for key in keys:
+                del self.states[key]
+
     def _prune_states(self, now):
-        idle = [k for k, s in self.states.items() if now - s["last_seen"] > STATE_TIMEOUT]
-        for k in idle:
-            self.states.pop(k, None)
+        stale = [k for k, s in self.states.items() if now - s["last_seen"] >= STATE_TIMEOUT]
+        self._finish(stale, "expired")
+
+    def shutdown(self):
+        with self.lock:
+            self.closed = True
+            self._finish(list(self.states), "shutdown")
+
+    def run_timers(self, stop_event):
+        """One loop handles all deadlines, including periods with no inbound traffic."""
+        while not stop_event.wait(TIMER_TICK):
+            try:
+                self.tick()
+            except Exception:
+                logging.exception("timer maintenance failed")
+                stop_event.set()
+
+    def tick(self):
+        with self.lock:
+            now = self.clock()
+            self._prune_states(now)
+            due = [(key, s) for key, s in self.states.items()
+                   if s["due"] is not None and s["due"] <= now]
+        for key, state in due:
+            with self.lock:
+                if self.states.get(key) is not state:
+                    continue
+                if self.clock() - state["last_seen"] >= STATE_TIMEOUT:
+                    self._finish([key], "expired")
+                    continue
+                closing = not state["dribble_started"]
+                seq = state["next_server_sequence"]
+                ack = state["client_acknowledgement"]
+                banner = state["banner"]
+                if closing:
+                    args = ("FA", seq, ack, 64240, banner)
+                else:
+                    i = state["position"]
+                    args = ("PA", seq, ack, TARPIT_WINDOW, banner[i:i + 1])
+
+            # Never hold the state lock during a blocking send. A connection
+            # may be released or replaced while this operation is in flight.
+            try:
+                self._send(state, *args)
+            except Exception:
+                logging.exception("scheduled output failed for %s", state["id"])
+                self.release(key, state, "error")
+                continue
+            with self.lock:
+                if self.states.get(key) is not state:
+                    continue
+                if closing:
+                    self._finish([key], "closed")
+                else:
+                    state["next_server_sequence"] += 1
+                    state["position"] = (i + 1) % len(banner)
+                    state["due"] = self.clock() + DRIBBLE_INTERVAL
 
     def _synack_allowed(self, ip, now):
         if ip not in self.synack_hits and len(self.synack_hits) >= MAX_TRACKED_IPS:
@@ -82,38 +150,8 @@ class PacketHandler:
         window = TARPIT_WINDOW if state["classification"] == "scanner" else 64240
         self._send(state, "SA", state["server_sequence"], state["client_sequence"], window)
 
-    def _close_normal_later(self, key, state, client_sequence):
-        def work():
-            time.sleep(NORMAL_CLOSE_DELAY)
-            try:
-                self._send(
-                    state, "FA", state["server_sequence"] + 1, client_sequence, 64240,
-                    state["banner"],
-                )
-            except Exception:
-                logging.exception("clean close send failed")
-            try:
-                self.database.set_status(state["id"], "closed")
-            except Exception:
-                logging.exception("clean close db update failed")
-            with self.lock:
-                if self.states.get(key) is state:
-                    self.states.pop(key, None)
-
-        threading.Thread(target=work, name=f"close-{state['id']}", daemon=True).start()
-
-    def send_dribble_byte(self, state, byte):
-        with self.lock:
-            sequence = state["next_server_sequence"]
-            acknowledgement = state["client_acknowledgement"]
-            state["next_server_sequence"] += len(byte)
-        self._send(state, "PA", sequence, acknowledgement, TARPIT_WINDOW, byte)
-
-    def dribble_finished(self, connection_id):
-        self.database.set_status(connection_id, "released")
-
     def _new_connection(self, ip_packet, tcp_packet):
-        classification, hit_count = self.detector.check(ip_packet.src, tcp_packet.dport)
+        classification, hit_count = self.detector.check(ip_packet.src, tcp_packet.dport, now=self.clock())
         spoofed_os, spoofed_ttl = self._spoof(ip_packet.src)
         status = "trapped" if classification == "scanner" else "normal"
         connection_id = self.database.add_connection(
@@ -135,8 +173,9 @@ class PacketHandler:
             "classification": classification,
             "banner": get_banner(tcp_packet.dport),
             "dribble_started": False,
-            "closing": False,
-            "last_seen": time.time(),
+            "position": 0,
+            "due": None,
+            "last_seen": self.clock(),
         }
         state["next_server_sequence"] = state["server_sequence"] + 1
         logging.info(
@@ -156,45 +195,60 @@ class PacketHandler:
             flags = int(tcp_packet.flags)
             key = self._key(packet, tcp_packet)
 
-            if flags & 0x02 and not flags & 0x10:  # SYN without ACK
-                now = time.time()
-                with self.lock:
-                    self._prune_states(now)
-                    full = len(self.states) >= MAX_STATES
-                    allowed = self._synack_allowed(packet.src, now)
-                if full or not allowed:
-                    queued_packet.drop()
-                    return
-                state = self._new_connection(packet, tcp_packet)
-                with self.lock:
-                    self.states[key] = state
-                self._send_synack(state)
-            else:
-                with self.lock:
-                    state = self.states.get(key)
-                    if state is not None:
-                        state["last_seen"] = time.time()
-                if state and flags & (0x01 | 0x04):  # FIN or RST
-                    self.release(key, state)
-                elif state and flags & 0x10:  # ACK
-                    state["client_acknowledgement"] = int(tcp_packet.seq)
-                    if state["classification"] == "scanner" and not state["dribble_started"]:
-                        if self.dribbler.active_count() < MAX_DRIBBLES:
-                            state["dribble_started"] = True
-                            self.dribbler.start(state)
-                    elif state["classification"] == "normal" and not state.get("closing"):
-                        state["closing"] = True
-                        self._close_normal_later(key, state, int(tcp_packet.seq))
-
-            queued_packet.drop()
+            self._handle(key, packet, tcp_packet, flags)
         except Exception:
             logging.exception("packet callback error")
-            queued_packet.drop()
+        queued_packet.drop()
 
-    def release(self, key, state):
+    def _handle(self, key, packet, tcp, flags):
         with self.lock:
-            self.states.pop(key, None)
-        if state["dribble_started"]:
-            self.dribbler.stop(state["id"])
+            if self.closed:
+                return
+            now = self.clock()
+            state = self.states.get(key)
+            if state and now - state["last_seen"] >= STATE_TIMEOUT:
+                self._finish([key], "expired")
+                state = None
+            if flags & 0x02 and not flags & 0x10:
+                if state is None and len(self.states) >= MAX_STATES:
+                    return
+                if not self._synack_allowed(packet.src, now):
+                    return
+                if state and state["client_sequence"] != int(tcp.seq) + 1:
+                    self._finish([key], "replaced")
+                    state = None
+                if state is None:
+                    state = self._new_connection(packet, tcp)
+                    self.states[key] = state
+                state["last_seen"] = now
+            else:
+                if state is None:
+                    return
+                state["last_seen"] = now
+                if flags & (0x01 | 0x04):
+                    self._finish([key], "released")
+                elif flags & 0x10:
+                    self._schedule(state, now, int(tcp.seq))
+                return
+        try:
+            self._send_synack(state)
+        except Exception:
+            self.release(key, state, "error")
+            raise
+
+    def _schedule(self, state, now, client_sequence):
+        state["client_acknowledgement"] = client_sequence
+        if state["due"] is not None:
+            return
+        if state["classification"] == "scanner":
+            if sum(s["dribble_started"] for s in self.states.values()) >= MAX_DRIBBLES:
+                return
+            state["dribble_started"] = True
+            state["due"] = now + DRIBBLE_INTERVAL
         else:
-            self.database.set_status(state["id"], "released")
+            state["due"] = now + NORMAL_CLOSE_DELAY
+
+    def release(self, key, state, status="released"):
+        with self.lock:
+            if self.states.get(key) is state:
+                self._finish([key], status)

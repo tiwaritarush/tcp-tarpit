@@ -7,6 +7,7 @@ from config import QUEUE_NUMBER, TRAP_PORTS
 class Iptables:
     def __init__(self, queue_number=QUEUE_NUMBER):
         self.queue_number = queue_number
+        self.installed = []
 
     def _run(self, args, check=True):
         command = ["iptables", "--wait"] + args
@@ -32,11 +33,12 @@ class Iptables:
             for rule in (self._input_rule(port), self._output_rule(port)):
                 if self._run(["-C"] + rule, check=False).returncode != 0:
                     self._run(["-I"] + rule)
+                    self.installed.append(rule)
         logging.info("iptables rules installed for %d trap ports", len(TRAP_PORTS))
 
     def remove(self):
-        for port in TRAP_PORTS:
-            for rule in (self._input_rule(port), self._output_rule(port)):
-                while self._run(["-D"] + rule, check=False).returncode == 0:
-                    pass
-        logging.info("tcp-tarpit iptables rules removed")
+        for rule in reversed(self.installed.copy()):
+            if self._run(["-D"] + rule, check=False).returncode == 0:
+                self.installed.remove(rule)
+        if self.installed:
+            logging.warning("%d installed rules could not be removed", len(self.installed))

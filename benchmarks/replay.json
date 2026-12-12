@@ -1,0 +1,52 @@
+[
+  {
+    "connections": 1920,
+    "outcomes": {
+      "closed": 1280,
+      "expired": 640
+    },
+    "elapsed_s": 29.73,
+    "median_ms": 9.14,
+    "p95_ms": 10.632
+  },
+  {
+    "connections": 1920,
+    "outcomes": {
+      "closed": 1280,
+      "expired": 640
+    },
+    "elapsed_s": 30.251,
+    "median_ms": 9.146,
+    "p95_ms": 12.011
+  },
+  {
+    "connections": 1920,
+    "outcomes": {
+      "closed": 1280,
+      "expired": 640
+    },
+    "elapsed_s": 33.513,
+    "median_ms": 9.973,
+    "p95_ms": 13.652
+  },
+  {
+    "connections": 1920,
+    "outcomes": {
+      "closed": 1280,
+      "expired": 640
+    },
+    "elapsed_s": 32.742,
+    "median_ms": 9.679,
+    "p95_ms": 13.136
+  },
+  {
+    "connections": 1920,
+    "outcomes": {
+      "closed": 1280,
+      "expired": 640
+    },
+    "elapsed_s": 33.482,
+    "median_ms": 9.941,
+    "p95_ms": 13.06
+  }
+]

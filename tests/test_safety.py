@@ -72,19 +72,8 @@ class FakeDB:
         self.rows.append(args)
         return len(self.rows)
 
-    def set_status(self, conn_id, status):
-        self.status[conn_id] = status
-
-
-class FakeDribble:
-    active = 0
-    started = 0
-
-    def active_count(self):
-        return self.active
-
-    def start(self, state):
-        self.started += 1
+    def finish_many(self, ids, status):
+        self.status.update(dict.fromkeys(ids, status))
 
 
 class Queued:
@@ -104,19 +93,19 @@ class Queued:
 
 
 def syn(src, sport, dport):
-    return Queued(FakeIP(tcp=FakeTCP(sport=sport, dport=dport)))
+    return Queued(FakeIP(src=src, tcp=FakeTCP(sport=sport, dport=dport)))
 
 
 assert get_banner(9999) == b"220 fake service ready\r\n"
 assert get_banner(22).startswith(b"SSH-2.0")
 
-h = PacketHandler(FakeDB(), ScannerDetector(), FakeDribble())
+h = PacketHandler(FakeDB(), ScannerDetector())
 q = Queued(FakeIP(tcp=FakeTCP(dport=9999)))
 h.process_packet(q)
 assert q.accepted and not q.dropped and len(h.states) == 0
 
 ph.MAX_STATES = 2
-h = PacketHandler(FakeDB(), ScannerDetector(), FakeDribble())
+h = PacketHandler(FakeDB(), ScannerDetector())
 n0 = len(sent)
 q1, q2, q3 = syn("192.0.2.9", 40001, 22), syn("192.0.2.9", 40002, 22), syn("192.0.2.9", 40003, 22)
 h.process_packet(q1)
@@ -128,7 +117,7 @@ assert q3.dropped and ("192.0.2.9", 40003, 22) not in h.states
 ph.MAX_STATES = 512
 
 ph.SYNACK_PER_MINUTE = 2
-h = PacketHandler(FakeDB(), ScannerDetector(), FakeDribble())
+h = PacketHandler(FakeDB(), ScannerDetector())
 a, b, c = syn("192.0.2.77", 41001, 22), syn("192.0.2.77", 41002, 22), syn("192.0.2.77", 41003, 22)
 h.process_packet(a)
 h.process_packet(b)
@@ -136,15 +125,16 @@ h.process_packet(c)
 assert c.dropped and len(h.states) == 2
 ph.SYNACK_PER_MINUTE = 20
 
-h = PacketHandler(FakeDB(), ScannerDetector(), FakeDribble())
+h = PacketHandler(FakeDB(), ScannerDetector())
 h.process_packet(syn("192.0.2.9", 42001, 22))
 assert len(h.states) == 1
 key = next(iter(h.states))
 h.states[key]["last_seen"] = 5000.0
 h._prune_states(5000.0 + 10000)
 assert len(h.states) == 0
+assert h.database.status == {1: "expired"}
 
-h = PacketHandler(FakeDB(), ScannerDetector(), FakeDribble())
+h = PacketHandler(FakeDB(), ScannerDetector())
 first = h._spoof("192.0.2.5")
 h._spoof("192.0.2.6")
 assert h._spoof("192.0.2.5") == first

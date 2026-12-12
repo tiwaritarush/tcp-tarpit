@@ -1,21 +1,17 @@
 #!/bin/bash
-set -uo pipefail
+set -euo pipefail
 
-cd "$(dirname "$0")"
-
-echo "Stopping tarpit..."
-pkill -INT -f "python main.py" 2>/dev/null || true
-sleep 2
-
-python3 -c "from iptables import Iptables; Iptables().remove()" 2>/dev/null || \
-  echo "Could not scrub iptables rules, main.py removes them on clean exit." >&2
-
-if ls /proc/net/netfilter/nfnetlink_queue >/dev/null 2>&1; then
-  queue_count=$(wc -l < /proc/net/netfilter/nfnetlink_queue 2>/dev/null || echo 0)
-  if [ "$queue_count" -gt 0 ] 2>/dev/null; then
-    echo "Warning: NFQUEUE still has ${queue_count} entry/entries."
-    echo "Reboot or flush conntrack if it stays stuck."
-  fi
+# Only signal the process that still holds the instance file.
+file=/run/tcp-tarpit.pid
+if [[ ! -s "$file" ]]; then
+    echo "TCP Tarpit is not running."
+    exit 0
 fi
-
-echo "Done."
+read -r pid fd < "$file"
+if [[ ! "$pid" =~ ^[1-9][0-9]*$ || ! "$fd" =~ ^[0-9]+$ || "$pid" == 1 ]] ||
+   [[ ! "/proc/$pid/fd/$fd" -ef "$file" ]]; then
+    echo "No matching TCP Tarpit process. No signal sent." >&2
+    exit 1
+fi
+kill -TERM "$pid"
+echo "Requested a clean TCP Tarpit shutdown."

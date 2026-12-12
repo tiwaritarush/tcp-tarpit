@@ -25,10 +25,11 @@ DEFAULT_DATA_DIR = Path("data")
 
 MAX_STATES = 512        # max connections tracked at once, rest ignored
 STATE_TIMEOUT = 120     # forget connections idle longer than this (seconds)
-MAX_DRIBBLES = 64       # max slow-drip threads at once
+MAX_DRIBBLES = 64       # max scheduled slow responses at once
 SYNACK_PER_MINUTE = 20  # max SYN-ACK replies per source ip per minute
 MAX_TRACKED_IPS = 4096  # max source ips remembered across detector + handler
 
+TIMER_TICK = 0.05       # shared housekeeping interval (seconds)
 TARPIT_WINDOW = 128
 
 TTL_PROFILES = {

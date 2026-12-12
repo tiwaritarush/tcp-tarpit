@@ -48,7 +48,7 @@ async function refresh() {
       `<div class="n">${d.stats.scanner_connections}</div></div>`,
     `<div class="card green"><div>Normal</div>` +
       `<div class="n">${d.stats.normal_connections}</div></div>`,
-    `<div class="card yellow"><div>Dribbles</div><div class="n">${d.active_dribbles}</div></div>`
+    `<div class="card yellow"><div>Slow responses</div><div class="n">${d.active_dribbles}</div></div>`
   ].join('');
   document.getElementById('rows').innerHTML = d.connections.map(x => {
     let className = x.classification === 'scanner' ? 'red' : 'green';
@@ -62,9 +62,9 @@ async function refresh() {
 
 
 class WebDashboard:
-    def __init__(self, database, dribbler, host, port):
+    def __init__(self, database, handler, host, port):
         self.database = database
-        self.dribbler = dribbler
+        self.handler = handler
         self.app = Flask(__name__)
         self.server = make_server(host, port, self.app, threaded=True)
         self.thread = threading.Thread(
@@ -83,7 +83,7 @@ class WebDashboard:
         def status():
             return jsonify({
                 "stats": self.database.get_stats(),
-                "active_dribbles": self.dribbler.active_count(),
+                "active_dribbles": self.handler.active_count(),
                 "connections": self.database.get_recent_connections(),
             })
 

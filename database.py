@@ -41,7 +41,7 @@ class Database:
 
     def add_connection(self, source_ip, destination_port, source_port, ttl, window_size,
                        spoofed_os, classification, status):
-        with self.lock:
+        with self.lock, self.connection:
             cursor = self.connection.execute(
                 """
                 INSERT INTO connections
@@ -62,16 +62,29 @@ class Database:
                     "UPDATE stats SET total_connections = total_connections + 1, "
                     "normal_connections = normal_connections + 1 WHERE id = 1"
                 )
-            self.connection.commit()
             return cursor.lastrowid
 
-    def set_status(self, connection_id, status):
-        with self.lock:
+    def recover_interrupted(self):
+        """Only run at startup after taking the process lock."""
+        with self.lock, self.connection:
             self.connection.execute(
-                "UPDATE connections SET status = ?, released_at = CURRENT_TIMESTAMP WHERE id = ?",
-                (status, connection_id),
+                "UPDATE connections SET status = 'interrupted', released_at = CURRENT_TIMESTAMP "
+                "WHERE released_at IS NULL"
             )
-            self.connection.commit()
+
+    def set_status(self, connection_id, status):
+        self.finish_many([connection_id], status)
+
+    def finish_many(self, connection_ids, status):
+        """One transaction per cleanup batch. A late close cannot rewrite the outcome."""
+        if not connection_ids:
+            return
+        with self.lock, self.connection:
+            self.connection.executemany(
+                "UPDATE connections SET status = ?, released_at = CURRENT_TIMESTAMP "
+                "WHERE id = ? AND released_at IS NULL",
+                ((status, cid) for cid in connection_ids),
+            )
 
     def get_stats(self):
         with self.lock:

@@ -6,13 +6,13 @@ from rich.panel import Panel
 from rich.table import Table
 
 
-def build_dashboard(database, dribbler):
+def build_dashboard(database, handler):
     stats = database.get_stats()
     header = (
         f"[bold cyan]TCP Tarpit[/]  "
         f"[red]Scanners: {stats['scanner_connections']}[/]  "
         f"[green]Normal: {stats['normal_connections']}[/]  "
-        f"[yellow]Active dribbles: {dribbler.active_count()}[/]  "
+        f"[yellow]Active slow responses: {handler.active_count()}[/]  "
         f"[white]Total: {stats['total_connections']}[/]  "
         f"[dim]{datetime.now().strftime('%H:%M:%S')}[/]"
     )
@@ -33,7 +33,7 @@ def build_dashboard(database, dribbler):
     return Group(Panel(header, border_style="cyan"), table)
 
 
-def run_dashboard(database, dribbler, stop_event):
-    with Live(build_dashboard(database, dribbler), refresh_per_second=1, screen=True) as live:
+def run_dashboard(database, handler, stop_event):
+    with Live(build_dashboard(database, handler), refresh_per_second=1, screen=True) as live:
         while not stop_event.wait(1):
-            live.update(build_dashboard(database, dribbler))
+            live.update(build_dashboard(database, handler))

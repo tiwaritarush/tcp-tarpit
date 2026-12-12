@@ -1,0 +1,57 @@
+{
+  "system": "Linux",
+  "python": "3.14.7",
+  "mixed": {
+    "events": 50000,
+    "times_ms": [
+      19.618,
+      17.528,
+      17.339,
+      18.511,
+      18.07
+    ],
+    "median_ms": 18.07,
+    "decisions_sha256": "5b4b67b5d68e02c992760de07640472efe53a7f7553865f83262d0a74efc3e5d",
+    "tracked": 1024
+  },
+  "churn": {
+    "events": 8192,
+    "times_ms": [
+      3.438,
+      3.283,
+      3.291,
+      3.37,
+      3.493
+    ],
+    "median_ms": 3.37,
+    "decisions_sha256": "9f1dcbc35c350d6027f98be0f5c8b43b42ca52b7604459c0c42be3aa88913d47",
+    "tracked": 4096
+  },
+  "repeated": {
+    "events": 50000,
+    "history_entries": 1,
+    "peak_python_bytes": 384
+  },
+  "cleanup": {
+    "cycles": 1,
+    "rows": 512,
+    "active_per_batch": 64,
+    "states_left": 0,
+    "extra_threads_after_expiry": 0,
+    "pending_after_expiry": 0,
+    "open_rows": 0,
+    "median_batch_ms": 0.545,
+    "p95_batch_ms": 0.545
+  },
+  "endurance": {
+    "cycles": 100,
+    "rows": 51200,
+    "active_per_batch": 64,
+    "states_left": 0,
+    "extra_threads_after_expiry": 0,
+    "pending_after_expiry": 0,
+    "open_rows": 0,
+    "median_batch_ms": 0.457,
+    "p95_batch_ms": 0.535
+  }
+}
